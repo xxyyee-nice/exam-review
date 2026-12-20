@@ -77,6 +77,8 @@
       if (!saved.confusions || typeof saved.confusions !== "object") saved.confusions = { customGroups: [], notes: {} };
       if (!Array.isArray(saved.confusions.customGroups)) saved.confusions.customGroups = [];
       if (!saved.confusions.notes || typeof saved.confusions.notes !== "object") saved.confusions.notes = {};
+      if (!saved.settings || typeof saved.settings !== "object") saved.settings = { dailyTarget: Core.DAILY_TARGET };
+      saved.settings.dailyTarget = Core.clampTarget(saved.settings.dailyTarget);
       if (!saved.updatedAt) saved.updatedAt = saved.createdAt || new Date().toISOString();
       return saved;
     } catch (err) {
@@ -541,7 +543,7 @@
     if (stats.cta === "empty") return "明天有到期题时会再提醒你。";
     if (stats.cta === "extra") return "今日轻量目标已完成，想多练就再开一组，约 " + stats.estimatedMinutes + " 分钟。";
     if (stats.estimatedMinutes > 0) {
-      return "约 " + stats.estimatedMinutes + " 分钟 · 轻量目标 " + TARGET + " 题 · 随时可以停。";
+      return "约 " + stats.estimatedMinutes + " 分钟 · 今日目标 " + stats.target + " 题 · 随时可以停。";
     }
     return "轻轻松松，做几题就好。";
   }
@@ -557,10 +559,42 @@
   }
 
   function progressStatus(stats) {
-    if (stats.primary === 0) return "还没开始，先来一组轻量复习。";
-    if (!stats.goalReached) return "已完成 " + stats.primary + " / " + TARGET + " 题，还差 " + (TARGET - stats.primary) + " 题。";
-    if (stats.primary === TARGET) return "轻量目标已达成，今天刚刚好。";
-    return "轻量目标已达成，今天还多练了 " + (stats.primary - TARGET) + " 题。";
+    if (stats.primary === 0) return "还没开始，今天的目标是 " + stats.target + " 题。";
+    if (!stats.goalReached) return "已完成 " + stats.primary + " / " + stats.target + " 题，还差 " + (stats.target - stats.primary) + " 题。";
+    if (stats.primary === stats.target) return "今日目标已达成，刚刚好。";
+    return "今日目标已达成，今天还多练了 " + (stats.primary - stats.target) + " 题。";
+  }
+
+  /** 首页「今日进度」里的每日题量调节：− / +，步进 5，范围 5–60。 */
+  function renderTargetStepper(stats) {
+    const min = Core.DAILY_TARGET_MIN;
+    const max = Core.DAILY_TARGET_MAX;
+    const canDec = stats.target > min;
+    const canInc = stats.target < max;
+    return (
+      '<div class="target-row">' +
+        '<span class="target-label">每日目标</span>' +
+        '<div class="target-stepper" role="group" aria-label="调节每日题量">' +
+          '<button type="button" class="target-btn" data-action="target-dec" aria-label="减少 5 题"' + (canDec ? "" : " disabled") + ">−</button>" +
+          '<span class="target-value"><strong>' + stats.target + "</strong><em>题</em></span>" +
+          '<button type="button" class="target-btn" data-action="target-inc" aria-label="增加 5 题"' + (canInc ? "" : " disabled") + ">+</button>" +
+        "</div>" +
+        '<span class="target-hint">约 ' + Math.max(1, Math.round((stats.target * Core.SECONDS_PER_QUESTION) / 60)) + " 分钟</span>" +
+      "</div>"
+    );
+  }
+
+  function handleTargetChange(delta) {
+    const current = Core.dailyTarget(state);
+    const next = Core.setDailyTarget(state, current + delta);
+    saveState();
+    render();
+    if (next !== current) {
+      const running = state.active && !state.active.finished;
+      showToast(running
+        ? "每日目标改为 " + next + " 题，正在进行的这一组不变"
+        : "每日目标改为 " + next + " 题");
+    }
   }
 
   function renderChapterCard(c, stats) {
@@ -644,10 +678,10 @@
                 '<span class="today-date">' + esc(dateLabel(now)) + "</span>" +
               "</div>" +
               '<div class="today-main">' +
-                '<div class="ring" style="--angle:' + (stats.progressPercent * 3.6) + 'deg" role="img" aria-label="今日已完成 ' + stats.primary + ' 题，目标 ' + TARGET + ' 题">' +
+                  '<div class="ring" style="--angle:' + (stats.progressPercent * 3.6) + 'deg" role="img" aria-label="今日已完成 ' + stats.primary + ' 题，目标 ' + stats.target + ' 题">' +
                   '<div class="ring-inner">' +
                     '<span class="ring-number">' + stats.primary + "</span>" +
-                    '<span class="ring-unit">/ ' + TARGET + " 题</span>" +
+                    '<span class="ring-unit">/ ' + stats.target + " 题</span>" +
                   "</div>" +
                 "</div>" +
                 '<div class="today-copy">' +
@@ -660,6 +694,7 @@
                 '<div><dt>预计用时</dt><dd><strong>' + (stats.estimatedMinutes || "—") + '</strong><span>' + (stats.estimatedMinutes ? "分钟" : "") + "</span></dd></div>" +
                 '<div><dt>本周练习</dt><dd><strong>' + stats.weekDays + '</strong><span>天</span></dd></div>' +
               "</dl>" +
+              renderTargetStepper(stats) +
             "</aside>" +
           "</section>" +
 
@@ -896,14 +931,15 @@
         "</div>"
       : renderFeedback(q, cur);
     const day = Core.ensureDay(state, today);
-    const dayDone = Math.min(day.primary, TARGET);
+    const target = Core.dailyTarget(state);
+    const dayDone = Math.min(day.primary, target);
 
     return (
       '<div class="page page-practice">' +
         '<header class="topbar topbar-practice">' +
           brandHTML() +
           '<div class="practice-top-right">' +
-            '<span class="daily-mini">今日已完成 <strong>' + dayDone + "</strong> / " + TARGET + "</span>" +
+            '<span class="daily-mini">今日已完成 <strong>' + dayDone + "</strong> / " + target + "</span>" +
             '<button type="button" class="exit-button" data-action="exit-practice" aria-label="保存并退出练习">' + icon("x") + "<span>先退出</span></button>" +
           "</div>" +
         "</header>" +
@@ -1692,7 +1728,8 @@
     const a = state.active;
     const s = a.summary;
     const day = Core.ensureDay(state, today);
-    const goal = day.primary >= TARGET;
+    const target = Core.dailyTarget(state);
+    const goal = day.primary >= target;
     const isChapter = a.kind === "chapter";
     const isMistakes = a.kind === "mistakes";
     const dueRemaining = Core.countDue(state, BANK, today);
@@ -1708,7 +1745,7 @@
     const retryLine = s.retries > 0
       ? "其中还重做了 " + s.retries + " 道巩固题，答错、不会和标「再复习」的题都在本轮后段又见了一次。"
       : "这一轮没有需要当轮重做的题，节奏刚刚好。";
-    const todayLine = "今日累计完成 <strong>" + day.primary + "</strong> 题" + (goal ? "，已达到 " + TARGET + " 题的轻量目标。" : "。");
+    const todayLine = "今日累计完成 <strong>" + day.primary + "</strong> 题" + (goal ? "，已达到 " + target + " 题的每日目标。" : "。");
     const dueLine = dueRemaining > 0
       ? "今天还有 <strong>" + dueRemaining + "</strong> 道到期题，可以再练一组。"
       : (isChapter ? "今日的到期复习已清空，或可以再回到今日复习看看。" : "目前没有其他到期的复习题了。");
@@ -1817,7 +1854,7 @@
           '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">' + icon("x") + "</button>" +
           '<p class="section-kicker">使用说明</p>' +
           '<h2 id="modal-title">少做选择，每天记一点。</h2>' +
-          '<p class="modal-lead">打开就做今天安排好的题。通常先复习到期题，再用少量新题把轻量目标补到 ' + TARGET + " 题左右；状态好也可以再来一组。</p>" +
+          '<p class="modal-lead">打开就做今天安排好的题。通常先复习到期题，再用少量新题把每日目标补到 ' + Core.dailyTarget(state) + " 题左右；状态好也可以再来一组。首页「每日目标」旁的 − / + 可以随时调整题量。</p>" +
           '<div class="help-block">' +
             '<h3>什么时候再见到这道题？</h3>' +
             '<ul class="interval-list">' +
@@ -1878,6 +1915,8 @@
     if (!next.confusions || typeof next.confusions !== "object") next.confusions = { customGroups: [], notes: {} };
     if (!Array.isArray(next.confusions.customGroups)) next.confusions.customGroups = [];
     if (!next.confusions.notes || typeof next.confusions.notes !== "object") next.confusions.notes = {};
+    if (!next.settings || typeof next.settings !== "object") next.settings = { dailyTarget: Core.DAILY_TARGET };
+    next.settings.dailyTarget = Core.clampTarget(next.settings.dailyTarget);
     if (!next.updatedAt) next.updatedAt = next.createdAt || new Date().toISOString();
     return next;
   }
@@ -2586,6 +2625,8 @@
       case "ask-reset": ui.modal = { type: "confirm", kind: "reset" }; render(); break;
       case "export-backup": handleExportBackup(); break;
       case "import-backup": handleImportPick(); break;
+      case "target-dec": handleTargetChange(-5); break;
+      case "target-inc": handleTargetChange(5); break;
       case "confirm-modal": confirmModalAction(); break;
       case "end-session": handleEndSession(); break;
       case "practice-more": handlePracticeMore(); break;
