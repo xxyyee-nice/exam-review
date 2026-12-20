@@ -12,7 +12,29 @@
   "use strict";
 
   const VERSION = 1;
+  /** 每日题量可调：默认 15，范围 5–60，步进 5。 */
   const DAILY_TARGET = 15;
+  const DAILY_TARGET_MIN = 5;
+  const DAILY_TARGET_MAX = 60;
+
+  function clampTarget(value) {
+    const raw = Number(value);
+    if (!Number.isFinite(raw)) return DAILY_TARGET;
+    const rounded = Math.round(raw / 5) * 5;
+    return Math.max(DAILY_TARGET_MIN, Math.min(DAILY_TARGET_MAX, rounded));
+  }
+
+  function dailyTarget(state) {
+    if (!state || !state.settings) return DAILY_TARGET;
+    return clampTarget(state.settings.dailyTarget);
+  }
+
+  function setDailyTarget(state, value) {
+    if (!state.settings) state.settings = {};
+    state.settings.dailyTarget = clampTarget(value);
+    return state.settings.dailyTarget;
+  }
+
   const SECONDS_PER_QUESTION = 40;
   const INTERVALS = [1, 3, 7, 14];
   const MAX_STREAK = INTERVALS.length;
@@ -57,6 +79,7 @@
       progress: {},
       active: null,
       days: {},
+      settings: { dailyTarget: DAILY_TARGET },
       exam: null,
       examHistory: [],
       confusions: { customGroups: [], notes: {} },
@@ -133,7 +156,8 @@
   /** Due reviews first, then a small number of new questions to fill the goal. */
   function buildDailyQueue(state, bank, today) {
     const day = ensureDay(state, today);
-    const need = day.primary < DAILY_TARGET ? DAILY_TARGET - day.primary : DAILY_TARGET;
+    const target = dailyTarget(state);
+    const need = day.primary < target ? target - day.primary : target;
     const due = [];
     const fresh = [];
     bank.questions.forEach(function (q, index) {
@@ -465,11 +489,12 @@
 
   function homeStats(state, bank, today) {
     const day = ensureDay(state, today);
+    const target = dailyTarget(state);
     const due = countDue(state, bank, today);
     const unseen = countUnseen(state, bank);
     const available = due + unseen;
-    const remainingGoal = Math.max(0, DAILY_TARGET - day.primary);
-    const need = remainingGoal > 0 ? remainingGoal : DAILY_TARGET;
+    const remainingGoal = Math.max(0, target - day.primary);
+    const need = remainingGoal > 0 ? remainingGoal : target;
     const batchSize = Math.min(need, available);
     const estimatedMinutes = batchSize ? Math.max(1, Math.round((batchSize * SECONDS_PER_QUESTION) / 60)) : 0;
     const a = state.active;
@@ -477,18 +502,19 @@
     if (a && !a.finished) cta = "resume";
     else if (a && a.finished && a.date === today) cta = "complete";
     else if (available === 0) cta = "empty";
-    else if (day.primary >= DAILY_TARGET) cta = "extra";
+    else if (day.primary >= target) cta = "extra";
     else if (day.primary > 0) cta = "continue";
     return {
       today: today,
       primary: day.primary,
+      target: target,
       due: due,
       unseen: unseen,
       available: available,
       batchSize: batchSize,
       estimatedMinutes: estimatedMinutes,
-      goalReached: day.primary >= DAILY_TARGET,
-      progressPercent: Math.min(100, Math.round((day.primary / DAILY_TARGET) * 100)),
+      goalReached: day.primary >= target,
+      progressPercent: Math.min(100, Math.round((day.primary / Math.max(1, target)) * 100)),
       weekDays: weekDays(state, today),
       cta: cta,
     };
@@ -698,6 +724,11 @@
   return {
     VERSION: VERSION,
     DAILY_TARGET: DAILY_TARGET,
+    DAILY_TARGET_MIN: DAILY_TARGET_MIN,
+    DAILY_TARGET_MAX: DAILY_TARGET_MAX,
+    dailyTarget: dailyTarget,
+    setDailyTarget: setDailyTarget,
+    clampTarget: clampTarget,
     SECONDS_PER_QUESTION: SECONDS_PER_QUESTION,
     INTERVALS: INTERVALS,
     dateStr: dateStr,
