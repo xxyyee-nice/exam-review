@@ -1862,7 +1862,9 @@
               '<li><span>第一次答对</span><b>1 天后</b></li>' +
               '<li><span>连续答对 2 次</span><b>3 天后</b></li>' +
               '<li><span>连续答对 3 次</span><b>7 天后</b></li>' +
-              '<li><span>连续答对 4 次及以上</span><b>14 天后</b></li>' +
+              '<li><span>连续答对 4 次</span><b>15 天后</b></li>' +
+              '<li><span>连续答对 5 次</span><b>30 天后</b></li>' +
+              '<li><span>连续答对 6 次及以上</span><b>60 天后</b></li>' +
             "</ul>" +
             '<p class="help-note">实在想不起来时可以直接点「不会」看答案，不需要先乱选。答错、不会或标记「再复习」都会把连续答对次数清零，下一次从 1 天重新开始。每道题各自计算，不用你手动整理错题本。</p>' +
           "</div>" +
@@ -2742,6 +2744,8 @@
   if (!window.location.hash || !/^#\/(home|practice|complete|mistakes|confusions|exam)$/.test(window.location.hash)) {
     setHashSilently("home");
   }
+  // 复习间隔规则升级：把旧数据里“已经很会”的题一次性放宽。
+  if (Core.migrateIntervals(state, todayStr()) > 0) saveState();
   render();
   window.setInterval(tickExamClock, 500);
   if (CAN_SYNC) {
