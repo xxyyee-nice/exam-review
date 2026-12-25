@@ -36,8 +36,11 @@
   }
 
   const SECONDS_PER_QUESTION = 40;
-  const INTERVALS = [1, 3, 7, 14];
+  // 连续答对越多次，间隔拉得越长；到 60 天基本只做期末前最后一次回顾。
+  const INTERVALS = [1, 3, 7, 15, 30, 60];
   const MAX_STREAK = INTERVALS.length;
+  // 旧版最长只有 14 天，升级后需要把已经很熟的题一次性放宽。
+  const INTERVAL_VERSION = 2;
 
   function pad2(n) {
     return String(n).padStart(2, "0");
@@ -326,6 +329,34 @@
     progress.due = addDays(today, 1);
     progress.needsReview = true;
     progress.lapses = (progress.lapses || 0) + 1;
+  }
+
+  /**
+   * 一次性迁移：旧版最长间隔只有 14 天，连续答对 4 次以上的题会反复出现。
+   * 升级后把这些题直接放宽到 30 天起，其余题按新表重算。
+   */
+  function migrateIntervals(state, today) {
+    if (!state.settings) state.settings = {};
+    if (state.settings.intervalVersion >= INTERVAL_VERSION) return 0;
+    let changed = 0;
+    Object.keys(state.progress || {}).forEach(function (qid) {
+      const p = state.progress[qid];
+      if (!p || !p.seen || !p.streak) return;
+      let target = INTERVALS[Math.min(p.streak, MAX_STREAK) - 1];
+      if (p.streak >= 4 && target < 30) target = 30;
+      if ((p.intervalDays || 0) < target) {
+        p.intervalDays = target;
+        let base = today;
+        if (p.lastReviewedAt) {
+          const reviewed = new Date(p.lastReviewedAt);
+          if (!Number.isNaN(reviewed.getTime())) base = dateStr(reviewed);
+        }
+        p.due = addDays(base, target);
+        changed += 1;
+      }
+    });
+    state.settings.intervalVersion = INTERVAL_VERSION;
+    return changed;
   }
 
   function addLapsed(a, qid) {
@@ -737,6 +768,8 @@
     createState: createState,
     ensureDay: ensureDay,
     ensureProgress: ensureProgress,
+    migrateIntervals: migrateIntervals,
+    INTERVAL_VERSION: INTERVAL_VERSION,
     isUnseen: isUnseen,
     isDue: isDue,
     countDue: countDue,
