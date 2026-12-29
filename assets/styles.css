@@ -1110,13 +1110,75 @@ button.local-pill:disabled {
 }
 
 .type-multiple {
-  color: #89601f;
-  background: #f7ebd6;
+  color: #8a4409;
+  background: #fde3bd;
+  box-shadow: inset 0 0 0 1px #e9bd7d;
 }
 
 .type-judge {
   color: #425c88;
   background: var(--blue-soft);
+}
+
+/* 多选和单选的样子要一眼分得开：卡片左侧色条 + 顶部提示条 + 方形选项框 */
+.question-card[data-qtype="multiple"],
+.exam-card[data-qtype="multiple"] {
+  border-left: 5px solid #d98b28;
+}
+
+.question-card[data-qtype="single"],
+.exam-card[data-qtype="single"] {
+  border-left: 5px solid #2d7e5d;
+}
+
+.qtype-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  color: #7a3f06;
+  background: #fdf0da;
+  border: 1px solid #f0d3a3;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.qtype-banner b {
+  font-weight: 800;
+}
+
+.qtype-banner-mark {
+  flex: 0 0 auto;
+  color: #c07a17;
+  font-size: 13px;
+  letter-spacing: -1px;
+}
+
+.options.is-single .option-key,
+.options-judge .option-key {
+  border-radius: 50%;
+}
+
+.options.is-multiple .option-key {
+  border-width: 2px;
+  border-radius: 6px;
+}
+
+.options.is-multiple .option.is-selected .option-key {
+  border-radius: 6px;
+}
+
+.multi-warn {
+  margin: 14px 0 0;
+  padding: 9px 13px;
+  color: #7a3f06;
+  background: #fdf0da;
+  border: 1px dashed #e2b775;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .meta-text {
