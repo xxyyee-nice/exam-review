@@ -1485,6 +1485,38 @@ button.local-pill:disabled {
   margin: 0;
 }
 
+.explanation-basis {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  margin-top: 10px;
+  padding: 11px 13px;
+  background: rgba(255, 255, 255, 0.55);
+  border-left: 3px solid rgba(176, 124, 55, 0.5);
+  border-radius: 0 10px 10px 0;
+}
+
+.basis-body {
+  min-width: 0;
+}
+
+.basis-quote {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.basis-cite {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.6;
+}
+
 .muted {
   color: var(--muted);
 }
