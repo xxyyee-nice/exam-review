@@ -776,9 +776,25 @@
    * -------------------------------------------------------------------- */
 
   function qtypeHint(q) {
-    if (q.type === "multiple") return "本题有多个正确选项，请把它们全部选出来。";
+    if (q.type === "multiple") return "";
     if (q.type === "judge") return "请判断这句话是否正确。";
     return "请选出最符合题意的一项。";
+  }
+
+  function typeBannerHTML(q) {
+    if (q.type !== "multiple") return "";
+    return (
+      '<p class="qtype-banner" role="note">' +
+        '<span class="qtype-banner-mark" aria-hidden="true">☑☑</span>' +
+        "<span><b>多选题</b>：可以选多个，全部选对才计分</span>" +
+      "</p>"
+    );
+  }
+
+  function optionsClass(q) {
+    return "options" +
+      (q.type === "judge" ? " options-judge" : "") +
+      (q.type === "multiple" ? " is-multiple" : " is-single");
   }
 
   function correctAnswerHTML(q) {
@@ -929,10 +945,15 @@
     const submitDisabled = selected.length === 0 ? " disabled" : "";
     const keyHint = q.type === "judge"
       ? "键盘：1 正确 · 2 错误 · Enter 提交"
-      : "键盘：A–D 或 1–4 选择 · Enter 提交";
+      : (q.type === "multiple"
+        ? "键盘：A–D 或 1–4 多选，再按一次取消 · Enter 提交"
+        : "键盘：A–D 或 1–4 选择 · Enter 提交");
     const selectedNote = cur.stage === "answer"
       ? '<div class="submit-row">' +
-          '<button type="button" class="btn btn-primary btn-submit" data-action="submit-answer"' + submitDisabled + ">提交答案" + icon("arrow") + "</button>" +
+          '<button type="button" class="btn btn-primary btn-submit" data-action="submit-answer"' + submitDisabled + ">" +
+            (q.type === "multiple" && selected.length ? "提交答案 · 已选 " + selected.length + " 项" : "提交答案") +
+            icon("arrow") +
+          "</button>" +
           '<button type="button" class="btn btn-secondary btn-unknown" data-action="dont-know" title="不会，直接看正确答案" aria-label="不会，直接看正确答案">不会</button>' +
           '<span class="key-hint">' + esc(keyHint) + "</span>" +
         "</div>"
@@ -962,18 +983,22 @@
             "</div>" +
           "</section>" +
 
-          '<article class="question-card" aria-labelledby="question-stem">' +
+          '<article class="question-card" data-qtype="' + esc(q.type) + '" aria-labelledby="question-stem">' +
             '<div class="question-meta">' +
-              '<span class="type-pill type-' + q.type + '">' + esc(TYPE_NAMES[q.type] || q.typeLabel) + "</span>" +
+              typePillHTML(q, true) +
               '<span class="meta-text">' + esc(q.chapterTitle) + "</span>" +
               (q.difficulty ? '<span class="meta-dot">·</span><span class="meta-text">难度 ' + esc(q.difficulty) + "</span>" : "") +
               (isRetry ? '<span class="retry-badge">再练一次</span>' : "") +
             "</div>" +
+            typeBannerHTML(q) +
             '<h1 class="question-stem" id="question-stem">' + esc(q.stem) + "</h1>" +
-            '<p class="question-hint">' + esc(qtypeHint(q)) + "</p>" +
-            '<div class="options ' + (q.type === "judge" ? "options-judge" : "") + '" role="' + (q.type === "multiple" ? "group" : "radiogroup") + '" aria-label="答案选项">' +
+            (qtypeHint(q) ? '<p class="question-hint">' + esc(qtypeHint(q)) + "</p>" : "") +
+            '<div class="' + optionsClass(q) + '" role="' + (q.type === "multiple" ? "group" : "radiogroup") + '" aria-label="答案选项">' +
               optionsHTML +
             "</div>" +
+            (cur.stage === "answer" && q.type === "multiple" && selected.length === 1
+              ? '<p class="multi-warn">只选了一项。多选题一般不止一个正确答案，确认没漏选？</p>'
+              : "") +
             selectedNote +
           "</article>" +
 
@@ -1020,7 +1045,10 @@
   }
 
   function typePillHTML(q) {
-    return '<span class="type-pill type-' + q.type + '">' + esc(TYPE_NAMES[q.type] || q.typeLabel) + "</span>";
+    const name = TYPE_NAMES[q.type] || q.typeLabel;
+    const loud = arguments[1];
+    return '<span class="type-pill type-' + q.type + '">' +
+      esc(name + (loud && q.type === "multiple" ? " · 可多选" : "")) + "</span>";
   }
 
   function optionText(q, key) {
@@ -1573,14 +1601,15 @@
             "</div>" +
           "</section>" +
           '<div class="exam-layout">' +
-            '<article class="exam-card" aria-labelledby="exam-question-stem">' +
-              '<div class="question-meta">' + typePillHTML(q) +
+            '<article class="exam-card" data-qtype="' + esc(q.type) + '" aria-labelledby="exam-question-stem">' +
+              '<div class="question-meta">' + typePillHTML(q, true) +
                 '<span class="meta-text">' + esc(q.chapterTitle) + "</span>" +
                 '<span class="meta-text exam-q-index">第 ' + (index + 1) + " / " + total + " 题</span>" +
               "</div>" +
+              typeBannerHTML(q) +
               '<h2 class="question-stem" id="exam-question-stem">' + esc(q.stem) + "</h2>" +
-              '<p class="question-hint">' + esc(qtypeHint(q)) + " 交卷前不会显示对错。</p>" +
-              '<div class="options ' + (q.type === "judge" ? "options-judge" : "") + '" role="' +
+              '<p class="question-hint">' + (qtypeHint(q) ? esc(qtypeHint(q)) + " " : "") + "交卷前不会显示对错。</p>" +
+              '<div class="' + optionsClass(q) + '" role="' +
                 (q.type === "multiple" ? "group" : "radiogroup") + '" aria-label="考试答案选项">' + optionsHTML + "</div>" +
               '<div class="exam-nav-row">' +
                 '<button type="button" class="btn btn-secondary" data-action="exam-prev"' + (index === 0 ? " disabled" : "") + ">" +
