@@ -761,7 +761,7 @@
         "</main>" +
 
         '<footer class="footer">' +
-          '<p>题库来自你提供的 17 章 Word 文档。原始题库没有题目解析，答完题会先给出正确答案。</p>' +
+          '<p>题库来自你提供的 17 章 Word 文档。题目解析与“教材依据”对照《习近平新时代中国特色社会主义思想概论》教材逐题整理，标注了章节与页码，可以翻书核对。</p>' +
           '<p class="footer-soft">知新 · 期末刷题 · ' +
             (SYNC.available ? "已连接同网同步，进度保存在这台电脑上，不经过互联网" : "所有记录只保存在当前浏览器") +
           "</p>" +
@@ -829,6 +829,12 @@
     const explanation = q.explanation
       ? esc(q.explanation)
       : '<span class="muted">原题库未提供解析，先把正确答案记牢。</span>';
+    const basisHTML = q.basis && q.basis.quote
+      ? '<div class="explanation-basis"><span class="answer-label">教材依据</span>' +
+        '<div class="basis-body"><p class="basis-quote">「' + esc(q.basis.quote) + "」</p>" +
+        (q.basis.location ? '<cite class="basis-cite">' + esc(q.basis.location) + "</cite>" : "") +
+        "</div></div>"
+      : "";
     const actions = cur.correct
       ? '<button type="button" class="btn btn-primary" data-action="mark-mastered">会了' + icon("arrow") + "</button>" +
         '<button type="button" class="btn btn-secondary" data-action="mark-again">再复习</button>'
@@ -850,6 +856,7 @@
           '<div class="answer-values">' + correctAnswerHTML(q) + "</div>" +
         "</div>" +
         '<div class="explanation"><span class="answer-label">解析</span><p>' + explanation + "</p></div>" +
+        basisHTML +
         renderFeedbackConfusion(q) +
         '<div class="feedback-actions">' + actions + "</div>" +
         '<p class="feedback-foot">' + esc(foot) + "</p>" +
