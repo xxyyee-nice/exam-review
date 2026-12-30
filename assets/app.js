@@ -1910,15 +1910,20 @@
           "</div>" +
           '<div class="help-block">' +
             "<h3>换手机 / 换电脑怎么办？</h3>" +
-            '<p>进度只存在当前浏览器里。想带到另一台设备，先在这里点「导出备份」，得到一个 JSON 文件；在新设备上打开同一个网站，点「导入备份」选中它即可。</p>' +
+            '<p>进度只存在当前浏览器里。能下载文件时用「导出备份」，得到一个 JSON 文件；在微信之类不能下载的浏览器里，改用「复制备份文本」，把文字发给自己，再在新设备的框里粘贴导入。</p>' +
             '<div class="backup-row">' +
               '<button type="button" class="btn btn-secondary btn-backup" data-action="export-backup">导出备份</button>' +
+              '<button type="button" class="btn btn-secondary btn-backup" data-action="export-backup-text">复制备份文本</button>' +
               '<button type="button" class="btn btn-secondary btn-backup" data-action="import-backup">导入备份</button>' +
               '<input type="file" id="backup-file" accept="application/json,.json" hidden>' +
             "</div>" +
+            '<div class="backup-paste">' +
+              '<textarea id="backup-text" rows="3" spellcheck="false" placeholder="或者把另一台设备复制来的备份文本粘贴到这里"></textarea>' +
+              '<button type="button" class="btn btn-secondary btn-backup" data-action="import-backup-text">从文本导入</button>' +
+            "</div>" +
             '<p class="help-note">' +
               (backupTime ? "上次导出：" + esc(backupTime) + "。" : "还没有导出过备份。") +
-              "导入会覆盖当前设备上的进度，建议先导出一份再导入。" +
+              "导入会覆盖当前设备上的进度，建议先导出一份再导入；文本备份不含选项误选明细。" +
             "</p>" +
           "</div>" +
           '<div class="help-block">' +
@@ -2022,6 +2027,149 @@
       showToast("读取文件失败，请重试");
     };
     reader.readAsText(file, "utf-8");
+  }
+
+  /* 文本备份：微信内置浏览器不让下载文件，改成一段可以复制粘贴的文字 */
+  const BACKUP_TEXT_PREFIX = "ZXBK1|";
+
+  function compactBackupText() {
+    const rows = {};
+    Object.keys(state.progress || {}).forEach(function (qid) {
+      const p = state.progress[qid];
+      if (!p || !p.seen) return;
+      rows[qid] = [
+        p.streak | 0,
+        p.intervalDays | 0,
+        (p.due || "").slice(0, 10),
+        p.needsReview ? 1 : 0,
+        p.attempts | 0,
+        p.correctCount | 0,
+        p.totalReviews | 0,
+        p.lapses | 0,
+        p.dontKnowCount | 0,
+        p.againCount | 0,
+        p.lastResult === "correct" ? 1 : p.lastResult === "wrong" ? 0 : -1,
+      ];
+    });
+    const payload = {
+      a: "zhixin",
+      k: "bkt",
+      v: 2,
+      at: new Date().toISOString(),
+      t: Core.clampTarget(state.settings && state.settings.dailyTarget),
+      p: rows,
+      d: state.days || {},
+      n: (state.confusions && state.confusions.notes) || {},
+      g: (state.confusions && state.confusions.customGroups) || [],
+    };
+    return BACKUP_TEXT_PREFIX + JSON.stringify(payload);
+  }
+
+  function expandBackupText(text) {
+    let raw = String(text || "").trim();
+    if (!raw) return null;
+    if (raw.indexOf(BACKUP_TEXT_PREFIX) === 0) raw = raw.slice(BACKUP_TEXT_PREFIX.length);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      parsed = null;
+    }
+    if (!parsed || parsed.k !== "bkt" || !parsed.p || typeof parsed.p !== "object") return null;
+    const out = Core.createState();
+    Object.keys(parsed.p).forEach(function (qid) {
+      const row = parsed.p[qid];
+      if (!Array.isArray(row) || row.length < 3) return;
+      const lr = row[10];
+      out.progress[qid] = {
+        seen: true,
+        attempts: row[4] | 0,
+        totalReviews: row[6] | 0,
+        correctCount: row[5] | 0,
+        streak: row[0] | 0,
+        intervalDays: row[1] | 0,
+        due: row[2] || null,
+        lastReviewedAt: null,
+        lastResult: lr === 1 ? "correct" : lr === 0 ? "wrong" : null,
+        needsReview: row[3] ? true : false,
+        lapses: row[7] | 0,
+        wrongPicks: {},
+        missedPicks: {},
+        dontKnowCount: row[8] | 0,
+        againCount: row[9] | 0,
+      };
+    });
+    out.days = parsed.d && typeof parsed.d === "object" ? parsed.d : {};
+    out.settings = { dailyTarget: Core.clampTarget(parsed.t) };
+    out.confusions = {
+      customGroups: Array.isArray(parsed.g) ? parsed.g : [],
+      notes: parsed.n && typeof parsed.n === "object" ? parsed.n : {},
+    };
+    out.updatedAt = new Date().toISOString();
+    return out;
+  }
+
+  function handleExportBackupText() {
+    try {
+      ui.backupText = compactBackupText();
+      ui.modal = { type: "backupText" };
+      render();
+      const box = document.getElementById("backup-text-out");
+      if (box) {
+        box.focus();
+        box.select();
+      }
+    } catch (err) {
+      if (window.console) console.warn("生成备份文本失败。", err);
+      showToast("生成备份文本失败，刷新后重试");
+    }
+  }
+
+  function handleCopyBackupText() {
+    const box = document.getElementById("backup-text-out");
+    if (!box) return;
+    box.focus();
+    box.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (err) {
+      ok = false;
+    }
+    showToast(ok ? "已复制，粘贴发给自己即可" : "已全选，请长按文字或按 Ctrl+C 复制");
+  }
+
+  function handleImportBackupText() {
+    const box = document.getElementById("backup-text");
+    const normalized = expandBackupText(box ? box.value : "");
+    if (!normalized) {
+      showToast("这段内容不是知新的备份文本，请检查是否复制完整");
+      return;
+    }
+    ui.pendingImport = normalizeState(normalized);
+    ui.modal = { type: "confirm", kind: "import-backup" };
+    render();
+  }
+
+  function renderBackupTextModal() {
+    const text = ui.backupText || "";
+    const size = Math.max(1, Math.round(text.length / 1024));
+    return (
+      '<dialog class="modal modal-help" aria-labelledby="modal-title">' +
+        '<div class="modal-card">' +
+          '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">' + icon("x") + "</button>" +
+          '<p class="section-kicker">备份文本</p>' +
+          '<h2 id="modal-title">把这段发给另一台设备</h2>' +
+          '<p class="modal-lead">先复制下面的文字，发到自己的微信或备忘录；在另一台设备打开网站，点「怎么复习」，粘贴到「从文本导入」的框里。</p>' +
+          '<textarea id="backup-text-out" class="backup-text-out" readonly spellcheck="false" rows="6">' + esc(text) + "</textarea>" +
+          '<p class="help-note">约 ' + size + ' KB，包含每题复习阶段、下次复习日期和每日题量设置；不含选项误选明细。</p>' +
+          '<div class="backup-row">' +
+            '<button type="button" class="btn btn-secondary btn-backup" data-action="copy-backup-text">全选并复制</button>' +
+            '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>' +
+          "</div>" +
+        "</div>" +
+      "</dialog>"
+    );
   }
 
   function confirmConfig(kind) {
@@ -2157,6 +2305,7 @@
     if (ui.modal.type === "confirm") return renderConfirmModal();
     if (ui.modal.type === "confusion") return renderConfusionModal();
     if (ui.modal.type === "confusionAdd") return renderConfusionAddModal();
+    if (ui.modal.type === "backupText") return renderBackupTextModal();
     return "";
   }
 
@@ -2662,6 +2811,9 @@
       case "end-active": ui.modal = { type: "confirm", kind: "end-session" }; render(); break;
       case "ask-reset": ui.modal = { type: "confirm", kind: "reset" }; render(); break;
       case "export-backup": handleExportBackup(); break;
+      case "export-backup-text": handleExportBackupText(); break;
+      case "copy-backup-text": handleCopyBackupText(); break;
+      case "import-backup-text": handleImportBackupText(); break;
       case "import-backup": handleImportPick(); break;
       case "target-dec": handleTargetChange(-5); break;
       case "target-inc": handleTargetChange(5); break;
