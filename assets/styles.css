@@ -475,6 +475,15 @@ button.local-pill:disabled {
   height: 23px;
 }
 
+.btn-hero-secondary {
+  justify-content: center;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 18px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+
 .hero-hint {
   margin: 0;
   color: var(--muted);
