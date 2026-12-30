@@ -2138,6 +2138,40 @@ button.local-pill:disabled {
   font-size: 12.5px;
 }
 
+.backup-paste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.backup-paste textarea,
+.backup-text-out {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink, #2f2a22);
+  background: #fbf8f1;
+  border: 1px solid #ddd5c4;
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.backup-paste textarea {
+  flex: 1;
+  min-width: 200px;
+  min-height: 64px;
+}
+
+.backup-text-out {
+  min-height: 120px;
+  margin: 10px 0 0;
+  word-break: break-all;
+}
+
 .interval-list {
   margin: 0;
   padding: 0;
