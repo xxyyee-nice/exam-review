@@ -2545,7 +2545,7 @@
   }
 
   function handleStartChapter(chapter) {
-    if (state.active && !state.active.finished) return;
+    if (state.active && !state.active.finished) state.active = null;
     const session = Core.startChapter(state, BANK, chapter, todayStr());
     if (!session) return;
     ui.modal = null;
@@ -2620,6 +2620,8 @@
 
   /** 「学新题」：不受到期队列限制，直接随机开一组没做过的题 */
   function handleStartFresh() {
+    // 允许随时换一组：当前未完成的那组直接放弃（已答的题已经存进进度里）
+    if (state.active && !state.active.finished) state.active = null;
     let session = null;
     try {
       session = Core.startFresh(state, BANK, todayStr(), Core.dailyTarget(state));
