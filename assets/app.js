@@ -549,8 +549,11 @@
   }
 
   function heroLead(stats) {
-    if (stats.due > 0) {
-      return "今天有 <strong>" + stats.due + "</strong> 道题待复习。先把到期的过一遍，有余力再认识几道新题。";
+    if (stats.dueWeak > 0) {
+      return "今天有 <strong>" + stats.dueWeak + "</strong> 道题该复习了，另有 <strong>" + stats.unseen + "</strong> 道没做过。想换口味就点「学新题」。";
+    }
+    if (stats.dueFamiliar > 0) {
+      return "该复习的都是已经很熟的题（<strong>" + stats.dueFamiliar + "</strong> 道），不会挤占名额。想巩固就练新题，想抽查就进章节。";
     }
     if (stats.unseen > 0) {
       return "今天没有到期的复习题。来认识几道新题，给之后的复习打个底。";
@@ -667,6 +670,10 @@
                 '<button type="button" class="btn btn-primary btn-hero" data-action="primary-cta"' + disabled + ">" +
                   "<span>" + esc(label) + "</span>" + '<span class="btn-orb">' + icon("arrow") + "</span>" +
                 "</button>" +
+                (stats.unseen > 0
+                  ? '<button type="button" class="btn btn-secondary btn-hero-secondary" data-action="start-fresh">' +
+                    "学新题 · 随机一组没做过的" + "</button>"
+                  : "") +
                 '<p class="hero-hint">' + esc(hint) + "</p>" +
                 resumeEnd +
               "</div>" +
@@ -690,7 +697,7 @@
                 "</div>" +
               "</div>" +
               '<dl class="today-stats">' +
-                '<div><dt>待复习</dt><dd><strong>' + stats.due + '</strong><span>题</span></dd></div>' +
+                '<div><dt>待复习</dt><dd><strong>' + stats.dueWeak + '</strong><span>题</span></dd></div>' +
                 '<div><dt>预计用时</dt><dd><strong>' + (stats.estimatedMinutes || "—") + '</strong><span>' + (stats.estimatedMinutes ? "分钟" : "") + "</span></dd></div>" +
                 '<div><dt>本周练习</dt><dd><strong>' + stats.weekDays + '</strong><span>天</span></dd></div>' +
               "</dl>" +
@@ -940,6 +947,7 @@
     let sessionKind = "今日复习";
     if (a.kind === "chapter") sessionKind = CHAPTERS.get(a.chapter).numberLabel + " · 章节练习";
     else if (a.kind === "mistakes") sessionKind = "易错题重练 · 最多 15 题";
+    else if (a.kind === "fresh") sessionKind = "新题 · 随机一组";
     const counter = isRetry ? "巩固回顾" : "第 " + a.cursor + " / " + a.queue.length + " 题";
     const optionsHTML = q.options.map(function (opt) { return renderOption(q, opt, selected, cur); }).join("");
     const submitDisabled = selected.length === 0 ? " disabled" : "";
@@ -1768,13 +1776,16 @@
     const goal = day.primary >= target;
     const isChapter = a.kind === "chapter";
     const isMistakes = a.kind === "mistakes";
+    const isFresh = a.kind === "fresh";
     const dueRemaining = Core.countDue(state, BANK, today);
     const unseen = Core.countUnseen(state, BANK);
     const canMore = isMistakes || isChapter || dueRemaining + unseen > 0;
-    const eyebrow = isMistakes ? "易错题重练完成" : (isChapter ? "章节练习完成" : (goal ? "今日轻量目标达成" : "本轮练习完成"));
-    const title = isMistakes ? "错过的，又过了一遍。" : (isChapter ? "这一章，过了一遍。" : "这一组，练完了。");
+    const eyebrow = isMistakes ? "易错题重练完成" : (isFresh ? "新题一组完成" : (isChapter ? "章节练习完成" : (goal ? "今日轻量目标达成" : "本轮练习完成")));
+    const title = isMistakes ? "错过的，又过了一遍。" : (isFresh ? "新的，认识了一遍。" : (isChapter ? "这一章，过了一遍。" : "这一组，练完了。"));
     const lead = isMistakes
       ? "这一轮易错题重新辨析完了。答对并确认「会了」的题，已经按间隔排好下一次复习。"
+      : isFresh
+      ? "这一组都是第一次见的题。答对的明天再来巩固一次，答错或标「再复习」的会更快回来。"
       : isChapter
       ? "把 " + a.chapterTitle + " 从头到尾练了一遍。答错、不会或标了「再复习」的题，已经安排好下一次见面。"
       : (goal ? "轻量目标达成。站起来伸个懒腰，剩下的交给下一次复习。" : "当前能练的题都练完了，明天到期时再来看看。");
@@ -1787,7 +1798,7 @@
       : (isChapter ? "今日的到期复习已清空，或可以再回到今日复习看看。" : "目前没有其他到期的复习题了。");
     const secondary = canMore
       ? '<button type="button" class="btn btn-secondary" data-action="practice-more">' +
-        (isMistakes ? "再练一轮易错题" : (isChapter ? "再练一遍这一章" : "再练一组")) + "</button>"
+        (isMistakes ? "再练一轮易错题" : (isChapter ? "再练一遍这一章" : (isFresh ? "再来一组新题" : "再练一组"))) + "</button>"
       : "";
     const extraNote = storageFailed
       ? '<p class="storage-warning">' + icon("info") + " 浏览器没有允许保存本地进度，关闭页面后本次记录可能丢失。</p>"
@@ -2607,6 +2618,24 @@
     afterAdvance();
   }
 
+  /** 「学新题」：不受到期队列限制，直接随机开一组没做过的题 */
+  function handleStartFresh() {
+    let session = null;
+    try {
+      session = Core.startFresh(state, BANK, todayStr(), Core.dailyTarget(state));
+    } catch (err) {
+      session = null;
+    }
+    if (!session) {
+      showToast("没有没做过的新题了，去章节里挑一组复习吧");
+      return;
+    }
+    ui.selected.clear();
+    saveState();
+    navigate("practice");
+    scrollToTop();
+  }
+
   function handlePracticeMore() {
     const a = state.active;
     if (!a || !a.finished) return;
@@ -2614,6 +2643,7 @@
     let session;
     if (a.kind === "chapter") session = Core.startChapter(state, BANK, a.chapter, today);
     else if (a.kind === "mistakes") session = Core.startMistakes(state, BANK, today);
+    else if (a.kind === "fresh") session = Core.startFresh(state, BANK, today, Core.dailyTarget(state));
     else session = Core.startDaily(state, BANK, today);
     if (!session) {
       showToast("今天没有更多可练的题了");
@@ -2948,6 +2978,7 @@
       case "confirm-modal": confirmModalAction(); break;
       case "end-session": handleEndSession(); break;
       case "practice-more": handlePracticeMore(); break;
+      case "start-fresh": handleStartFresh(); break;
       default: break;
     }
   }
@@ -3061,7 +3092,13 @@
     setHashSilently("home");
   }
   // 复习间隔规则升级：把旧数据里“已经很会”的题一次性放宽。
-  if (Core.migrateIntervals(state, todayStr()) > 0) saveState();
+  const requeued = Core.migrateIntervals(state, todayStr());
+  if (requeued > 0) {
+    saveState();
+    window.setTimeout(function () {
+      showToast("已按新的复习间隔，重新排了 " + requeued + " 道做过的题");
+    }, 900);
+  }
   render();
   window.setInterval(tickExamClock, 500);
   if (CAN_SYNC) {
