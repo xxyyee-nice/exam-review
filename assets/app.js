@@ -1910,7 +1910,7 @@
           "</div>" +
           '<div class="help-block">' +
             "<h3>换手机 / 换电脑怎么办？</h3>" +
-            '<p>进度只存在当前浏览器里。能下载文件时用「导出备份」，得到一个 JSON 文件；在微信之类不能下载的浏览器里，改用「复制备份文本」，把文字发给自己，再在新设备的框里粘贴导入。</p>' +
+            '<p>进度只存在当前浏览器里。能下载文件时用「导出备份」，得到一个 JSON 文件；在微信之类不能下载、又不让发超长文字的浏览器里，改用「复制备份文本」，太长时会自动分成几段，一段发一条，接收端全部粘贴到一起再导入。</p>' +
             '<div class="backup-row">' +
               '<button type="button" class="btn btn-secondary btn-backup" data-action="export-backup">导出备份</button>' +
               '<button type="button" class="btn btn-secondary btn-backup" data-action="export-backup-text">复制备份文本</button>' +
@@ -2029,8 +2029,10 @@
     reader.readAsText(file, "utf-8");
   }
 
-  /* 文本备份：微信内置浏览器不让下载文件，改成一段可以复制粘贴的文字 */
-  const BACKUP_TEXT_PREFIX = "ZXBK1|";
+  /* 文本备份：微信内置浏览器不让下载文件，也不让发超长文字，ので压缩 + 分段 */
+  const BACKUP_PLAIN_PREFIX = "ZXBK1|";
+  const BACKUP_ZIP_PREFIX = "ZXBK2";
+  const BACKUP_CHUNK_SIZE = 900;
 
   function compactBackupText() {
     const rows = {};
@@ -2062,13 +2064,67 @@
       n: (state.confusions && state.confusions.notes) || {},
       g: (state.confusions && state.confusions.customGroups) || [],
     };
-    return BACKUP_TEXT_PREFIX + JSON.stringify(payload);
+    return JSON.stringify(payload);
   }
 
-  function expandBackupText(text) {
-    let raw = String(text || "").trim();
-    if (!raw) return null;
-    if (raw.indexOf(BACKUP_TEXT_PREFIX) === 0) raw = raw.slice(BACKUP_TEXT_PREFIX.length);
+  function toB64(bytes) {
+    let out = "";
+    const step = 8192;
+    for (let i = 0; i < bytes.length; i += step) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(out);
+  }
+
+  function fromB64(text) {
+    const bin = atob(text);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  async function deflateText(text) {
+    if (typeof CompressionStream !== "function") return null;
+    try {
+      const stream = new CompressionStream("deflate-raw");
+      const writer = stream.writable.getWriter();
+      writer.write(new TextEncoder().encode(text));
+      writer.close();
+      const buf = await new Response(stream.readable).arrayBuffer();
+      return toB64(new Uint8Array(buf));
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function inflateText(b64) {
+    if (typeof DecompressionStream !== "function") throw new Error("no inflate");
+    const stream = new DecompressionStream("deflate-raw");
+    const writer = stream.writable.getWriter();
+    writer.write(fromB64(b64));
+    writer.close();
+    const buf = await new Response(stream.readable).arrayBuffer();
+    return new TextDecoder().decode(new Uint8Array(buf));
+  }
+
+  function chunkText(text) {
+    const parts = [];
+    for (let i = 0; i < text.length; i += BACKUP_CHUNK_SIZE) {
+      parts.push(text.slice(i, i + BACKUP_CHUNK_SIZE));
+    }
+    return parts;
+  }
+
+  function backupChunksFromString(body, compressed) {
+    if (!compressed) return [BACKUP_PLAIN_PREFIX + body];
+    const parts = chunkText(body);
+    if (parts.length === 1) return [BACKUP_ZIP_PREFIX + "|1/1|" + parts[0]];
+    return parts.map(function (part, index) {
+      return BACKUP_ZIP_PREFIX + "|" + (index + 1) + "/" + parts.length + "|" + part;
+    });
+  }
+
+  function stateFromPlainJson(raw) {
     let parsed = null;
     try {
       parsed = JSON.parse(raw);
@@ -2109,39 +2165,74 @@
     return out;
   }
 
-  function handleExportBackupText() {
+  async function handleExportBackupText() {
     try {
-      ui.backupText = compactBackupText();
+      const json = compactBackupText();
+      const zipped = await deflateText(json);
+      ui.backupChunks = backupChunksFromString(zipped || json, !!zipped);
+      ui.backupChunkIndex = 0;
+      ui.backupChars = zipped ? ui.backupChunks.join("").length : json.length;
       ui.modal = { type: "backupText" };
       render();
-      const box = document.getElementById("backup-text-out");
-      if (box) {
-        box.focus();
-        box.select();
-      }
+      focusBackupChunk();
     } catch (err) {
       if (window.console) console.warn("生成备份文本失败。", err);
       showToast("生成备份文本失败，刷新后重试");
     }
   }
 
-  function handleCopyBackupText() {
+  function backupChunkAt(index) {
+    const chunks = ui.backupChunks || [];
+    if (!chunks.length) return "";
+    const safe = Math.min(Math.max(index | 0, 0), chunks.length - 1);
+    ui.backupChunkIndex = safe;
+    return chunks[safe];
+  }
+
+  function focusBackupChunk() {
     const box = document.getElementById("backup-text-out");
     if (!box) return;
     box.focus();
     box.select();
+  }
+
+  function handleCopyBackupText() {
+    focusBackupChunk();
     let ok = false;
     try {
       ok = document.execCommand("copy");
     } catch (err) {
       ok = false;
     }
-    showToast(ok ? "已复制，粘贴发给自己即可" : "已全选，请长按文字或按 Ctrl+C 复制");
+    const total = (ui.backupChunks || []).length;
+    if (!ok) {
+      showToast("已全选，请长按文字或按 Ctrl+C 复制");
+      return;
+    }
+    showToast(total > 1 ? "已复制第 " + (ui.backupChunkIndex + 1) + "/" + total + " 段" : "已复制");
   }
 
-  function handleImportBackupText() {
+  function handleBackupChunkStep(delta) {
+    const total = (ui.backupChunks || []).length;
+    if (total < 2) return;
+    backupChunkAt((ui.backupChunkIndex | 0) + delta);
+    render();
+    focusBackupChunk();
+  }
+
+  async function handleImportBackupText() {
     const box = document.getElementById("backup-text");
-    const normalized = expandBackupText(box ? box.value : "");
+    const rawText = String((box && box.value) || "");
+    if (!rawText.trim()) {
+      showToast("先粘贴备份文字再导入");
+      return;
+    }
+    let normalized = null;
+    try {
+      normalized = await decodeBackupText(rawText);
+    } catch (err) {
+      normalized = null;
+    }
     if (!normalized) {
       showToast("这段内容不是知新的备份文本，请检查是否复制完整");
       return;
@@ -2151,20 +2242,55 @@
     render();
   }
 
+  async function decodeBackupText(text) {
+    const flat = String(text || "").replace(/\s+/g, "");
+    if (!flat) return null;
+    const markers = [];
+    const re = /ZXBK2\|(\d+)\/(\d+)\|/g;
+    let match = re.exec(flat);
+    while (match) {
+      markers.push({ index: Number(match[1]) | 0, total: Number(match[2]) | 0, bodyStart: match.index + match[0].length });
+      match = re.exec(flat);
+    }
+    if (markers.length) {
+      const bodies = markers.map(function (item, position) {
+        const next = markers[position + 1];
+        const end = next ? next.bodyStart - ("ZXBK2|" + next.index + "/" + next.total + "|").length : flat.length;
+        return { index: item.index, body: flat.slice(item.bodyStart, end) };
+      });
+      bodies.sort(function (a, b) { return a.index - b.index; });
+      const joined = bodies.map(function (item) { return item.body; }).join("");
+      const json = await inflateText(joined);
+      return stateFromPlainJson(json);
+    }
+    let plain = flat;
+    if (plain.indexOf(BACKUP_PLAIN_PREFIX) === 0) plain = plain.slice(BACKUP_PLAIN_PREFIX.length);
+    if (plain.charAt(0) !== "{") return null;
+    return stateFromPlainJson(plain);
+  }
+
   function renderBackupTextModal() {
-    const text = ui.backupText || "";
-    const size = Math.max(1, Math.round(text.length / 1024));
+    const chunks = ui.backupChunks || [];
+    const total = chunks.length;
+    const index = ui.backupChunkIndex | 0;
+    const current = total ? backupChunkAt(index) : "";
+    const size = Math.max(1, Math.round(((ui.backupChars || current.length) / 1024) * 10) / 10);
+    const counter = total > 1 ? "第 " + (index + 1) + " / " + total + " 段" : "共 1 段";
     return (
       '<dialog class="modal modal-help" aria-labelledby="modal-title">' +
         '<div class="modal-card">' +
           '<button type="button" class="modal-close" data-action="close-modal" aria-label="关闭">' + icon("x") + "</button>" +
-          '<p class="section-kicker">备份文本</p>' +
+          '<p class="section-kicker">备份文本 · ' + counter + "</p>" +
           '<h2 id="modal-title">把这段发给另一台设备</h2>' +
-          '<p class="modal-lead">先复制下面的文字，发到自己的微信或备忘录；在另一台设备打开网站，点「怎么复习」，粘贴到「从文本导入」的框里。</p>' +
-          '<textarea id="backup-text-out" class="backup-text-out" readonly spellcheck="false" rows="6">' + esc(text) + "</textarea>" +
-          '<p class="help-note">约 ' + size + ' KB，包含每题复习阶段、下次复习日期和每日题量设置；不含选项误选明细。</p>' +
+          '<p class="modal-lead">复制下面的文字，发到自己的微信或备忘录；在另一台设备打开网站，点「怎么复习」，粘贴到「从文本导入」的框里。</p>' +
+          '<textarea id="backup-text-out" class="backup-text-out" readonly spellcheck="false" rows="6">' + esc(current) + "</textarea>" +
+          '<p class="help-note">压缩后约 ' + size + " KB。" +
+            (total > 1 ? "微信限制单条长度，所以分成了 " + total + " 段：一次复制一段、各发一条，接收端把这几段全部粘在一起就行（顺序随意）。" : "直接发一条即可。") +
+            "包含每题复习阶段、下次复习日期和每日题量；不含选项误选明细。</p>" +
           '<div class="backup-row">' +
-            '<button type="button" class="btn btn-secondary btn-backup" data-action="copy-backup-text">全选并复制</button>' +
+            (total > 1 ? '<button type="button" class="btn btn-secondary btn-backup" data-action="backup-chunk-prev">上一段</button>' : "") +
+            '<button type="button" class="btn btn-secondary btn-backup" data-action="copy-backup-text">复制本段</button>' +
+            (total > 1 ? '<button type="button" class="btn btn-secondary btn-backup" data-action="backup-chunk-next">下一段</button>' : "") +
             '<button type="button" class="btn btn-secondary" data-action="close-modal">关闭</button>' +
           "</div>" +
         "</div>" +
@@ -2813,6 +2939,8 @@
       case "export-backup": handleExportBackup(); break;
       case "export-backup-text": handleExportBackupText(); break;
       case "copy-backup-text": handleCopyBackupText(); break;
+      case "backup-chunk-prev": handleBackupChunkStep(-1); break;
+      case "backup-chunk-next": handleBackupChunkStep(1); break;
       case "import-backup-text": handleImportBackupText(); break;
       case "import-backup": handleImportPick(); break;
       case "target-dec": handleTargetChange(-5); break;
