@@ -39,8 +39,9 @@
   // 连续答对越多次，间隔拉得越长；到 60 天基本只做期末前最后一次回顾。
   const INTERVALS = [1, 3, 7, 15, 30, 60];
   const MAX_STREAK = INTERVALS.length;
-  // 旧版最长只有 14 天，升级后需要把已经很熟的题一次性放宽。
-  const INTERVAL_VERSION = 2;
+  // 旧版最长只有 14 天，升级后要按「连续答对次数」把所有做过的题重新排一遍。
+  // v3：已经做过的题也重算，既把过长的间隔收回，也把该拉长的拉长。
+  const INTERVAL_VERSION = 3;
 
   function pad2(n) {
     return String(n).padStart(2, "0");
@@ -156,40 +157,90 @@
     return n;
   }
 
-  /** Due reviews first, then a small number of new questions to fill the goal. */
+  /** 连续答对这么多次就算「已经很熟」，不该天天占位 */
+  const FAMILIAR_STREAK = 4;
+  /** 熟题在每日队列里最多占 1/4，其余位置留给该认真看的题和新题 */
+  const FAMILIAR_SHARE = 4;
+
+  /**
+   * 每日队列：需要认真复习的到期题优先 → 新题补足 → 已经很熟的题只留极少数。
+   * 熟题排在队列末尾，随时可以结束这一组，不必等它出现。
+   */
   function buildDailyQueue(state, bank, today) {
     const day = ensureDay(state, today);
     const target = dailyTarget(state);
     const need = day.primary < target ? target - day.primary : target;
-    const due = [];
+    const weakDue = [];
+    const familiarDue = [];
     const fresh = [];
     bank.questions.forEach(function (q, index) {
       const p = state.progress[q.id];
       if (isUnseen(p)) {
         fresh.push({ id: q.id, index: index });
-      } else if (isDue(p, today)) {
-        due.push({
-          id: q.id,
-          index: index,
-          due: p.due,
-          weak: p.needsReview ? 0 : 1,
-          interval: p.intervalDays || 0,
-        });
+        return;
       }
+      if (!isDue(p, today)) return;
+      const item = {
+        id: q.id,
+        index: index,
+        due: p.due,
+        weak: p.needsReview ? 0 : 1,
+        interval: p.intervalDays || 0,
+        streak: p.streak || 0,
+      };
+      if (item.streak >= FAMILIAR_STREAK) familiarDue.push(item);
+      else weakDue.push(item);
     });
-    due.sort(function (a, b) {
+    function byDue(a, b) {
       return (
         String(a.due).localeCompare(String(b.due)) ||
         a.weak - b.weak ||
         a.interval - b.interval ||
         a.index - b.index
       );
-    });
-    const result = due.slice(0, need).map(function (x) { return x.id; });
+    }
+    weakDue.sort(byDue);
+    familiarDue.sort(byDue);
+    const familiarQuota = Math.max(1, Math.ceil(need / FAMILIAR_SHARE));
+    const result = weakDue.slice(0, need).map(function (x) { return x.id; });
+    const freshTake = fresh.slice(0, Math.max(0, need - result.length));
+    result.push.apply(result, freshTake.map(function (x) { return x.id; }));
     if (result.length < need) {
-      result.push.apply(result, fresh.slice(0, need - result.length).map(function (x) { return x.id; }));
+      const familiarTake = familiarDue.slice(0, Math.min(familiarDue.length, familiarQuota));
+      result.push.apply(result, familiarTake.map(function (x) { return x.id; }));
+    }
+    if (result.length < need && familiarQuota > 0) {
+      const extra = familiarDue.slice(familiarQuota, familiarQuota + (need - result.length));
+      result.push.apply(result, extra.map(function (x) { return x.id; }));
     }
     return result;
+  }
+
+  /** 随机挑还没做过的新题，尽量跨章节摊开 */
+  function pickFresh(state, bank, size) {
+    const byChapter = new Map();
+    bank.questions.forEach(function (q) {
+      if (!isUnseen(state.progress[q.id])) return;
+      if (!byChapter.has(q.chapter)) byChapter.set(q.chapter, []);
+      byChapter.get(q.chapter).push(q.id);
+    });
+    const chapterIds = Array.from(byChapter.keys()).sort();
+    const picked = [];
+    let guard = 0;
+    while (picked.length < size && guard < 10000) {
+      let added = false;
+      for (let i = 0; i < chapterIds.length; i += 1) {
+        const list = byChapter.get(chapterIds[i]);
+        if (!list.length) continue;
+        const at = Math.floor(Math.random() * list.length);
+        picked.push(list.splice(at, 1)[0]);
+        added = true;
+        if (picked.length >= size) break;
+      }
+      if (!added) break;
+      guard += 1;
+    }
+    return picked;
   }
 
   function newActive(kind, today, ids, extra) {
@@ -239,6 +290,20 @@
       chapter: chapter,
       chapterTitle: info ? info.fullTitle : "第" + chapter + "章",
     });
+    loadNextPrimary(state);
+    return state.active;
+  }
+
+  /** 主动学新题：随机挑一组还没做过的题，不管今天到期什么 */
+  function startFresh(state, bank, today, size) {
+    if (state.active && !state.active.finished) {
+      throw new Error("已有一组练习尚未结束");
+    }
+    const limit = Math.max(DAILY_TARGET_MIN, Math.min(DAILY_TARGET_MAX, Math.round(size || dailyTarget(state))));
+    const ids = pickFresh(state, bank, limit);
+    if (!ids.length) return null;
+    ensureDay(state, today);
+    state.active = newActive("fresh", today, ids);
     loadNextPrimary(state);
     return state.active;
   }
@@ -341,16 +406,17 @@
     let changed = 0;
     Object.keys(state.progress || {}).forEach(function (qid) {
       const p = state.progress[qid];
-      if (!p || !p.seen || !p.streak) return;
-      let target = INTERVALS[Math.min(p.streak, MAX_STREAK) - 1];
-      if (p.streak >= 4 && target < 30) target = 30;
-      if ((p.intervalDays || 0) < target) {
+      if (!p || !p.seen) return;
+      const streak = Math.max(1, Math.min(p.streak || 0, MAX_STREAK));
+      const target = INTERVALS[streak - 1];
+      let base = today;
+      if (p.lastReviewedAt) {
+        const reviewed = new Date(p.lastReviewedAt);
+        if (!Number.isNaN(reviewed.getTime())) base = dateStr(reviewed);
+      }
+      // 只在间隔确实变了（或原来没排期）时重排 due，避免无谓地挪动正常的排期。
+      if (p.intervalDays !== target || !p.due) {
         p.intervalDays = target;
-        let base = today;
-        if (p.lastReviewedAt) {
-          const reviewed = new Date(p.lastReviewedAt);
-          if (!Number.isNaN(reviewed.getTime())) base = dateStr(reviewed);
-        }
         p.due = addDays(base, target);
         changed += 1;
       }
@@ -521,9 +587,17 @@
   function homeStats(state, bank, today) {
     const day = ensureDay(state, today);
     const target = dailyTarget(state);
-    const due = countDue(state, bank, today);
+    let dueWeak = 0;
+    let dueFamiliar = 0;
+    bank.questions.forEach(function (q) {
+      const p = state.progress[q.id];
+      if (!isDue(p, today)) return;
+      if ((p.streak || 0) >= FAMILIAR_STREAK) dueFamiliar += 1;
+      else dueWeak += 1;
+    });
+    const due = dueWeak + dueFamiliar;
     const unseen = countUnseen(state, bank);
-    const available = due + unseen;
+    const available = dueWeak + unseen;
     const remainingGoal = Math.max(0, target - day.primary);
     const need = remainingGoal > 0 ? remainingGoal : target;
     const batchSize = Math.min(need, available);
@@ -540,6 +614,8 @@
       primary: day.primary,
       target: target,
       due: due,
+      dueWeak: dueWeak,
+      dueFamiliar: dueFamiliar,
       unseen: unseen,
       available: available,
       batchSize: batchSize,
@@ -777,6 +853,7 @@
     buildDailyQueue: buildDailyQueue,
     startDaily: startDaily,
     startChapter: startChapter,
+    startFresh: startFresh,
     submitCurrent: submitCurrent,
     dontKnowCurrent: dontKnowCurrent,
     masterCurrent: masterCurrent,
