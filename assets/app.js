@@ -47,6 +47,8 @@
     modal: null,
     lastRoute: null,
     mistakeFilter: "all",
+    history: [],
+    reviewPos: null,
     examCount: 50,
     examChapter: "all",
     examResultFilter: "wrong",
@@ -843,7 +845,7 @@
     );
   }
 
-  function renderFeedback(q, cur) {
+  function renderFeedback(q, cur, readonly) {
     const dontKnow = !!cur.dontKnow;
     const title = cur.correct ? "回答正确" : (dontKnow ? "不会也没关系" : "回答错误");
     const sub = cur.correct
@@ -858,11 +860,15 @@
         (q.basis.location ? '<cite class="basis-cite">' + esc(q.basis.location) + "</cite>" : "") +
         "</div></div>"
       : "";
-    const actions = cur.correct
+    const actions = readonly
+      ? ""
+      : cur.correct
       ? '<button type="button" class="btn btn-primary" data-action="mark-mastered">会了' + icon("arrow") + "</button>" +
         '<button type="button" class="btn btn-secondary" data-action="mark-again">再复习</button>'
       : '<button type="button" class="btn btn-primary" data-action="continue-wrong">继续练习' + icon("arrow") + "</button>";
-    const foot = cur.correct
+    const foot = readonly
+      ? "这是回看，已答过的题目不会再记一次成绩。"
+      : cur.correct
       ? "选「会了」会拉长下次复习间隔；选「再复习」，本轮后段还会再见到它。"
       : "这一轮后段会再出现一次，明天也会按计划再复习。";
     const tone = cur.correct ? "is-correct" : (dontKnow ? "is-unknown" : "is-wrong");
@@ -881,7 +887,7 @@
         '<div class="explanation"><span class="answer-label">解析</span><p>' + explanation + "</p></div>" +
         basisHTML +
         renderFeedbackConfusion(q) +
-        '<div class="feedback-actions">' + actions + "</div>" +
+        (actions ? '<div class="feedback-actions">' + actions + "</div>" : "") +
         '<p class="feedback-foot">' + esc(foot) + "</p>" +
       "</section>"
     );
@@ -935,7 +941,9 @@
 
   function renderPractice(today) {
     const a = state.active;
-    const cur = a.current;
+    if (!a) return "";
+    const reviewing = ui.reviewPos !== null && ui.history[ui.reviewPos] ? ui.history[ui.reviewPos] : null;
+    const cur = reviewing || a.current;
     if (!cur) return "";
     const q = QMAP.get(cur.qid);
     if (!q) return "";
@@ -948,7 +956,9 @@
     if (a.kind === "chapter") sessionKind = CHAPTERS.get(a.chapter).numberLabel + " · 章节练习";
     else if (a.kind === "mistakes") sessionKind = "易错题重练 · 最多 15 题";
     else if (a.kind === "fresh") sessionKind = "新题 · 随机一组";
-    const counter = isRetry ? "巩固回顾" : "第 " + a.cursor + " / " + a.queue.length + " 题";
+    const counter = reviewing
+      ? "回看 " + (ui.reviewPos + 1) + " / " + ui.history.length
+      : (isRetry ? "巩固回顾" : "第 " + a.cursor + " / " + a.queue.length + " 题");
     const optionsHTML = q.options.map(function (opt) { return renderOption(q, opt, selected, cur); }).join("");
     const submitDisabled = selected.length === 0 ? " disabled" : "";
     const keyHint = q.type === "judge"
@@ -965,7 +975,7 @@
           '<button type="button" class="btn btn-secondary btn-unknown" data-action="dont-know" title="不会，直接看正确答案" aria-label="不会，直接看正确答案">不会</button>' +
           '<span class="key-hint">' + esc(keyHint) + "</span>" +
         "</div>"
-      : renderFeedback(q, cur);
+      : renderFeedback(q, cur, !!reviewing);
     const day = Core.ensureDay(state, today);
     const target = Core.dailyTarget(state);
     const dayDone = Math.min(day.primary, target);
@@ -1010,6 +1020,8 @@
             selectedNote +
           "</article>" +
 
+          practiceNavHTML(reviewing) +
+
           '<p class="autosave-note">' + icon("check") + " " +
             (SYNC.available
               ? "进度会自动保存，并同步到你的手机和电脑。"
@@ -1018,6 +1030,42 @@
         "</main>" +
       "</div>"
     );
+  }
+
+  /** 答题页底部的「上一题 / 下一题」条 */
+  function practiceNavHTML(reviewing) {
+    const canPrev = reviewing ? true : ui.history.length > 0;
+    const atEnd = reviewing && ui.reviewPos >= ui.history.length - 1;
+    return (
+      '<nav class="practice-nav" aria-label="题目导航">' +
+        '<button type="button" class="btn btn-secondary btn-nav" data-action="prev-question"' +
+          (canPrev ? "" : " disabled") + ">上一题</button>" +
+        (reviewing
+          ? '<button type="button" class="btn btn-secondary btn-nav" data-action="next-question">' +
+            (atEnd ? "回到当前题" : "下一题") + "</button>"
+          : "") +
+      "</nav>"
+    );
+  }
+
+  /** 把刚答完的这道题记进回看栈 */
+  function pushHistoryEntry() {
+    const cur = state.active && state.active.current;
+    if (!cur || cur.stage !== "feedback") return;
+    ui.history.push({
+      qid: cur.qid,
+      submitted: (cur.submitted || []).slice(),
+      correct: !!cur.correct,
+      dontKnow: !!cur.dontKnow,
+      isRetry: !!cur.isRetry,
+      stage: "feedback",
+    });
+    ui.reviewPos = null;
+  }
+
+  function resetHistory() {
+    ui.history = [];
+    ui.reviewPos = null;
   }
 
   /* ----------------------------------------------------------------------
@@ -2540,6 +2588,7 @@
       return;
     }
     ui.selected.clear();
+    resetHistory();
     saveState();
     navigate("practice");
   }
@@ -2550,6 +2599,7 @@
     if (!session) return;
     ui.modal = null;
     ui.selected.clear();
+    resetHistory();
     saveState();
     navigate("practice");
   }
@@ -2591,6 +2641,7 @@
   }
 
   function afterAdvance() {
+    ui.reviewPos = null;
     ui.selected.clear();
     saveState();
     if (state.active && state.active.finished) {
@@ -2604,18 +2655,44 @@
   }
 
   function markMastered() {
+    pushHistoryEntry();
     Core.masterCurrent(state, todayStr());
     afterAdvance();
   }
 
   function markAgain() {
+    pushHistoryEntry();
     Core.againCurrent(state, todayStr());
     afterAdvance();
   }
 
   function continueWrong() {
+    pushHistoryEntry();
     Core.continueAfterWrong(state);
     afterAdvance();
+  }
+
+  function handlePrevQuestion() {
+    if (ui.reviewPos !== null) {
+      if (ui.reviewPos > 0) ui.reviewPos -= 1;
+      render();
+      return;
+    }
+    if (!ui.history.length) {
+      showToast("这是这一组的第一题");
+      return;
+    }
+    ui.reviewPos = ui.history.length - 1;
+    render();
+    scrollToTop();
+  }
+
+  function handleNextQuestion() {
+    if (ui.reviewPos === null) return;
+    if (ui.reviewPos < ui.history.length - 1) ui.reviewPos += 1;
+    else ui.reviewPos = null;
+    render();
+    scrollToTop();
   }
 
   /** 「学新题」：不受到期队列限制，直接随机开一组没做过的题 */
@@ -2633,6 +2710,7 @@
       return;
     }
     ui.selected.clear();
+    resetHistory();
     saveState();
     navigate("practice");
     scrollToTop();
@@ -2652,6 +2730,7 @@
       return;
     }
     ui.selected.clear();
+    resetHistory();
     saveState();
     navigate("practice");
     scrollToTop();
@@ -2668,6 +2747,7 @@
       return;
     }
     ui.selected.clear();
+    resetHistory();
     saveState();
     navigate("practice");
     scrollToTop();
@@ -2965,7 +3045,7 @@
       case "mark-mastered": markMastered(); break;
       case "mark-again": markAgain(); break;
       case "continue-wrong": continueWrong(); break;
-      case "exit-practice": navigate("home"); break;
+      case "exit-practice": ui.reviewPos = null; navigate("home"); break;
       case "end-active": ui.modal = { type: "confirm", kind: "end-session" }; render(); break;
       case "ask-reset": ui.modal = { type: "confirm", kind: "reset" }; render(); break;
       case "export-backup": handleExportBackup(); break;
@@ -2981,6 +3061,8 @@
       case "end-session": handleEndSession(); break;
       case "practice-more": handlePracticeMore(); break;
       case "start-fresh": handleStartFresh(); break;
+      case "prev-question": handlePrevQuestion(); break;
+      case "next-question": handleNextQuestion(); break;
       default: break;
     }
   }
@@ -3052,6 +3134,16 @@
       return;
     }
     if (route !== "practice" || !state.active || state.active.finished) return;
+    if (ui.reviewPos !== null) {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        handlePrevQuestion();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        handleNextQuestion();
+      }
+      return;
+    }
     const cur = state.active.current;
     if (!cur) return;
     const q = QMAP.get(cur.qid);
@@ -3064,6 +3156,11 @@
       if (key && q.options.some(function (o) { return o.key === key; })) {
         event.preventDefault();
         toggleOption(key);
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        handlePrevQuestion();
         return;
       }
       if (event.key === "Enter" && ui.selected.size) {
