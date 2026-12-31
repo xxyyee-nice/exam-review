@@ -1407,6 +1407,23 @@ button.local-pill:disabled {
   line-height: 1.6;
 }
 
+.practice-nav {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.btn-nav {
+  min-height: 40px;
+  padding: 8px 18px;
+  font-size: 13.5px;
+}
+
+.btn-nav:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .autosave-note {
   display: flex;
   align-items: center;
